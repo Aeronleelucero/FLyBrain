@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+  :root {
+    --bg: #070b10;
+    --panel: #0d141c;
+    --panel-2: #121c27;
+    --line: #1d2b3a;
+    --text: #d8e4ee;
+    --muted: #7b8fa3;
+    --accent: #3cc8f0;
+    --accent-dim: rgba(60, 200, 240, 0.14);
+    --qwen: #b48cff;
+    --qwen-dim: rgba(180, 140, 255, 0.14);
+    --ok: #4ad295;
+    --warn: #f0b43c;
+    --err: #f06a6a;
+    --mono: ui-monospace, "JetBrains Mono", "Fira Code", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(ellipse at 50% -20%, #0f2233 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px;
+    padding: 12px 20px; border-bottom: 1px solid var(--line);
+    background: rgba(7, 11, 16, 0.7); backdrop-filter: blur(6px);
+  }
+  .core {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 2px solid var(--accent);
+    box-shadow: 0 0 12px var(--accent), inset 0 0 8px var(--accent);
+    position: relative; flex: none;
+  }
+  .core::after {
+    content: ""; position: absolute; inset: 7px; border-radius: 50%;
+    background: var(--accent); opacity: .85;
+  }
+  body.busy .core { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 22px var(--accent), inset 0 0 14px var(--accent); } }
+  h1 { font: 600 16px/1 var(--mono); letter-spacing: .3em; margin: 0; }
+  .pills { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; align-items: center; }
+  .pill {
+    font: 12px/1 var(--mono); color: var(--muted);
+    border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px;
+    display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.err { background: var(--err); } .dot.warn { background: var(--warn); }
+  button {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+
+  .layout { flex: 1; display: flex; min-height: 0; }
+  .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  main { flex: 1; overflow-y: auto; padding: 24px 0; }
+  #log { max-width: 860px; margin: 0 auto; padding: 0 20px; display: flex; flex-direction: column; gap: 12px; }
+  .empty { color: var(--muted); text-align: center; margin-top: 12vh; }
+  .empty b { color: var(--text); font-family: var(--mono); letter-spacing: .2em; }
+  .msg { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+  .msg.user { align-self: flex-end; max-width: 80%; background: var(--panel-2); }
+  .msg.claude { border-left: 3px solid var(--accent); }
+  .msg.qwen { border-left: 3px solid var(--qwen); }
+  .who { font: 11px/1 var(--mono); letter-spacing: .12em; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; }
+  .msg.claude .who { color: var(--accent); } .msg.qwen .who { color: var(--qwen); }
+  .body { white-space: pre-wrap; word-wrap: break-word; }
+  .body pre, pre.out {
+    font: 13px/1.45 var(--mono); background: #05080c; border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px; overflow-x: auto; white-space: pre; margin: 8px 0 0;
+  }
+  .body code { font-family: var(--mono); font-size: 13px; background: #05080c; padding: 1px 4px; border-radius: 4px; }
+  details.step {
+    font-size: 13px; color: var(--muted); border: 1px dashed var(--line);
+    border-radius: 8px; padding: 6px 10px;
+  }
+  details.step summary { cursor: pointer; font-family: var(--mono); }
+  details.step.error summary { color: var(--err); }
+  details.step pre { max-height: 360px; overflow: auto; }
+  .screen-step { font: 13px var(--mono); color: var(--muted); padding: 2px 10px; }
+  .screen-step.error { color: var(--err); }
+  .notice { font-size: 13px; color: var(--warn); font-family: var(--mono); }
+  .error { color: var(--err); border-color: rgba(240,106,106,.4); }
+
+  .approval {
+    border: 1px solid var(--warn); background: rgba(240,180,60,.06);
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .approval h3 { margin: 0 0 4px; font: 600 13px/1.4 var(--mono); color: var(--warn); }
+  .approval .call { margin-top: 10px; }
+  .approval .call-title { font: 13px var(--mono); }
+  .approval label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .shot { position: relative; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; max-width: 560px; }
+  .shot img { display: block; width: 100%; }
+  .marker {
+    position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+    border: 2px solid var(--warn); border-radius: 50%; box-shadow: 0 0 0 3px rgba(0,0,0,.6), 0 0 10px var(--warn);
+    pointer-events: none;
+  }
+  .marker.start { border-style: dashed; }
+  .actions { display: flex; gap: 8px; margin-top: 12px; }
+  .approve { border-color: var(--ok); color: var(--ok); }
+  .deny { border-color: var(--err); color: var(--err); }
+
+  footer { border-top: 1px solid var(--line); padding: 14px 20px 18px; background: rgba(7,11,16,.85); }
+  .composer { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; gap: 8px; align-items: flex-end; }
+  textarea {
+    flex: 1; resize: none; min-height: 46px; max-height: 220px;
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; outline: none;
+  }
+  textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+  body.mode-qwen textarea:focus { border-color: var(--qwen); box-shadow: 0 0 0 3px var(--qwen-dim); }
+  .send { height: 46px; padding: 0 18px; background: var(--accent-dim); border-color: var(--accent); }
+  body.mode-qwen .send { background: var(--qwen-dim); border-color: var(--qwen); }
+  .stop { height: 46px; padding: 0 18px; border-color: var(--err); color: var(--err); display: none; }
+  body.busy .stop { display: block; }
+  body.busy .send { display: none; }
+  .modes { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: 5px 12px; background: transparent; color: var(--muted); }
+  .seg button.on { color: var(--text); background: var(--accent-dim); }
+  .seg button.on[data-mode="qwen"] { background: var(--qwen-dim); }
+  .seg button.on[data-screen="auto"] { background: rgba(240,106,106,.18); color: #ffd0d0; }
+  .seg button.on[data-screen="ask"] { background: rgba(240,180,60,.16); }
+  .hint { margin-left: auto; }
+
+  aside {
+    width: 420px; flex: none; border-left: 1px solid var(--line); background: rgba(13,20,28,.6);
+    display: none; flex-direction: column; gap: 12px; padding: 16px; overflow-y: auto;
+  }
+  body.has-screen aside { display: flex; }
+  aside h2 { margin: 0; font: 600 12px/1 var(--mono); letter-spacing: .2em; color: var(--muted); }
+  .screen-head { display: flex; align-items: center; gap: 10px; }
+  .screen-head .seg { margin-left: auto; }
+  #screen-view {
+    border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #05080c;
+    min-height: 140px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px;
+  }
+  #screen-view img { display: block; width: 100%; cursor: zoom-in; }
+  .screen-note { font-size: 13px; color: var(--muted); }
+  .screen-note.warn { color: var(--warn); }
+  .screen-note.danger { color: #ffb0b0; }
+  .screen-note code { font-family: var(--mono); font-size: 12px; background: #05080c; padding: 1px 4px; border-radius: 4px; }
+  .mic { height: 46px; width: 46px; padding: 0; font-size: 18px; flex: none; }
+  .mic.recording { border-color: var(--err); background: rgba(240,106,106,.18); animation: rec 1s ease-in-out infinite; }
+  .mic.working { opacity: .6; }
+  @keyframes rec { 50% { box-shadow: 0 0 0 4px rgba(240,106,106,.25); } }
+  .toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+  .toggle input { accent-color: var(--accent); }
+  #wake-status { font: 12px var(--mono); color: var(--muted); min-height: 1em; }
+  #wake-status.listening { color: var(--accent); }
+  #wake-status.awake { color: var(--ok); }
+  #wake-status.error { color: var(--err); }
+  body.awake .core { box-shadow: 0 0 26px var(--ok), inset 0 0 14px var(--ok); border-color: var(--ok); }
+  .memory-step { font: 13px var(--mono); color: #9fd8a8; padding: 2px 10px; }
+  .memory-step.error { color: var(--err); }
+  #memory-panel {
+    position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 8;
+    align-items: flex-start; justify-content: center; padding: 6vh 16px;
+  }
+  #memory-panel.open { display: flex; }
+  .memory-box {
+    width: min(760px, 100%); max-height: 86vh; overflow-y: auto; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px;
+  }
+  .memory-box h2 { margin: 0 0 4px; font: 600 14px/1.4 var(--mono); letter-spacing: .15em; }
+  .memory-box .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .memory-file { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+  .memory-file header { all: unset; display: flex; align-items: center; gap: 8px; font: 13px var(--mono); }
+  .memory-file header button { margin-left: auto; padding: 4px 10px; font-size: 12px; }
+  .memory-file pre { font: 12.5px/1.45 var(--mono); white-space: pre-wrap; margin: 8px 0 0; color: var(--text); max-height: 260px; overflow-y: auto; }
+  #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; z-index: 9; cursor: zoom-out; }
+  #lightbox img { max-width: 96vw; max-height: 94vh; }
+  @media (max-width: 1100px) { aside { width: 320px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="core" aria-hidden="true"></div>
+  <h1>JARVIS</h1>
+  <div class="pills">
+    <span class="pill" id="pill-claude"><span class="dot"></span>Claude</span>
+    <span class="pill" id="pill-qwen"><span class="dot"></span>Qwen</span>
+    <span class="pill" id="pill-screen"><span class="dot"></span>Screen</span>
+    <span class="pill" id="pill-ws" title="Workspace">…</span>
+    <button id="memory-open" title="What Jarvis remembers between conversations">Memory</button>
+    <button id="reset" title="Clear the conversation">New chat</button>
+  </div>
+</header>
+
+<div class="layout">
+  <div class="chat">
+    <main id="scroll">
+      <div id="log">
+        <div class="empty" id="empty">
+          <p><b>JARVIS</b></p>
+          <p>Ask about your code, have it run tests, change files, or use your screen.<br>
+          Anything that writes, runs or clicks waits for your approval unless you choose Auto.</p>
+        </div>
+      </div>
+    </main>
+    <footer>
+      <div class="composer">
+        <div class="row">
+          <textarea id="input" rows="1" placeholder="Message Jarvis…" autofocus></textarea>
+          <button class="mic" id="mic" title="Talk to Jarvis (Ctrl+Space)">🎙</button>
+          <button class="send" id="send">Send</button>
+          <button class="stop" id="stop" title="Stop the current task (Esc)">Stop</button>
+        </div>
+        <div class="modes">
+          <span>Brain</span>
+          <span class="seg" role="group" aria-label="Model">
+            <button data-mode="claude" class="on">Claude · tools</button>
+            <button data-mode="qwen">Qwen · chat</button>
+          </span>
+          <label class="toggle" title="Read Jarvis's replies aloud"><input type="checkbox" id="speak-replies"> Voice replies</label>
+          <label class="toggle" title="Listen for “Hey Jarvis” while this tab is open"><input type="checkbox" id="wake-toggle"> “Hey Jarvis”</label>
+          <span class="hint">Enter send · Ctrl+Space talk · Esc stop</span>
+        </div>
+        <div id="wake-status"></div>
+      </div>
+    </footer>
+  </div>
+
+  <aside>
+    <div class="screen-head">
+      <h2>SCREEN</h2>
+      <span class="seg" role="group" aria-label="Screen control">
+        <button data-screen="off" class="on">Off</button>
+        <button data-screen="ask">Ask</button>
+        <button data-screen="auto">Auto</button>
+      </span>
+    </div>
+    <div id="screen-view">No screenshot yet</div>
+    <div class="screen-note" id="screen-note"></div>
+  </aside>
+</div>
+<div id="lightbox"><img alt="Latest screenshot"></div>
+<div id="memory-panel" role="dialog" aria-label="Jarvis memory">
+  <div class="memory-box">
+    <div style="display:flex;align-items:center;gap:10px">
+      <h2>MEMORY</h2>
+      <button id="memory-close" style="margin-left:auto">Close</button>
+    </div>
+    <div class="sub" id="memory-sub">Notes Jarvis keeps between conversations.</div>
+    <div id="memory-list"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const log = $("log"), input = $("input"), sendBtn = $("send");
+let mode = "claude", busy = false, since = 0, epoch = 0, polling = false;
+let screenSeq = 0, screenUrl = null, screenInfo = null;
+let lastReply = null, turnActive = false, voiceInfo = null;
+
+async function api(path, body) {
+  const options = { headers: { "X-Jarvis-Client": "1" } };
+  if (body !== undefined) {
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail ? String(data.detail) : `HTTP ${response.status}`);
+  return data;
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Minimal formatting: fenced code blocks, inline code, bold. Everything is escaped first.
+function format(text) {
+  const parts = escapeHtml(text).split(/```[\w+-]*\n?/);
+  return parts.map((part, i) => i % 2
+    ? `<pre>${part.replace(/\n$/, "")}</pre>`
+    : part.replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+  ).join("");
+}
+
+function add(node) {
+  $("empty")?.remove();
+  log.appendChild(node);
+  $("scroll").scrollTop = $("scroll").scrollHeight;
+  return node;
+}
+
+function el(tag, className, html) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (html !== undefined) node.innerHTML = html;
+  return node;
+}
+
+function step(summary, detail, isError) {
+  const node = el("details", "step" + (isError ? " error" : ""));
+  node.appendChild(el("summary", "", escapeHtml(summary)));
+  if (detail) node.appendChild(el("pre", "out", escapeHtml(detail)));
+  return add(node);
+}
+
+function shortInput(input) {
+  if (!input) return "";
+  if (input.command) return input.command;
+  if (input.path) return input.path;
+  if (input.pattern) return input.pattern;
+  if (input.prompt) return input.prompt.slice(0, 80);
+  return "";
+}
+
+function describeScreenCall(tool, input) {
+  const at = input && input.coordinate ? ` (${input.coordinate.join(", ")})` : "";
+  if (tool === "type") return `⌨ type ${JSON.stringify(input.text || "").slice(0, 80)}`;
+  if (tool === "key") return `⌨ ${input.text}`;
+  if (tool === "screenshot") return "📷 screenshot";
+  if (tool === "zoom") return `🔍 zoom ${(input.region || []).join(", ")}`;
+  if (tool === "scroll") return `🖱 scroll ${input.scroll_direction} ${input.scroll_amount}${at}`;
+  return `🖱 ${tool.replace(/_/g, " ")}${at}`;
+}
+
+function render(event) {
+  switch (event.kind) {
+    case "user": {
+      const node = el("div", "msg user");
+      node.appendChild(el("div", "who", event.mode === "qwen" ? "You → Qwen" : "You"));
+      node.appendChild(el("div", "body", escapeHtml(event.text)));
+      add(node);
+      break;
+    }
+    case "assistant": {
+      lastReply = event.text;
+      const node = el("div", "msg " + event.source);
+      node.appendChild(el("div", "who", event.source === "qwen" ? "Qwen" : "Jarvis · Claude"));
+      node.appendChild(el("div", "body", format(event.text)));
+      add(node);
+      break;
+    }
+    case "thinking":
+      step("thinking…", event.text);
+      break;
+    case "tool_call":
+      if (event.computer) {
+        if (!event.needs_approval) add(el("div", "screen-step", escapeHtml(describeScreenCall(event.tool, event.input))));
+      } else if (!event.needs_approval) {
+        step(`▸ ${event.tool} ${shortInput(event.input)}`, JSON.stringify(event.input, null, 2));
+      }
+      break;
+    case "tool_result":
+      if (event.computer) {
+        if (event.is_error) add(el("div", "screen-step error", "✗ " + escapeHtml(event.tool + ": " + event.text)));
+      } else {
+        step(`${event.is_error ? "✗" : "✓"} ${event.tool} result`, event.text, event.is_error);
+      }
+      break;
+    case "tool_declined":
+      step(`⊘ ${event.tool} not run`, event.text, true);
+      break;
+    case "screenshot":
+      refreshScreen(event.seq);
+      break;
+    case "memory": {
+      const verbs = { view: "looked at", create: "saved", str_replace: "updated", insert: "added to", delete: "forgot", rename: "renamed" };
+      const line = `🧠 ${verbs[event.command] || event.command} ${event.path || "memory"}`;
+      const node = add(el("details", "step"));
+      node.className = "memory-step" + (event.is_error ? " error" : "");
+      node.appendChild(el("summary", "", escapeHtml(line)));
+      node.appendChild(el("pre", "out", escapeHtml(event.text || "")));
+      break;
+    }
+    case "notice":
+      add(el("div", "notice", escapeHtml(event.text)));
+      break;
+    case "error":
+      add(el("div", "msg error", escapeHtml(event.text)));
+      break;
+  }
+}
+
+function screenshotWithMarkers(call) {
+  const size = call.sent_size;
+  const points = [];
+  if (call.input.start_coordinate) points.push(["start", call.input.start_coordinate]);
+  if (call.input.coordinate) points.push(["", call.input.coordinate]);
+  if (!screenUrl || !size || !points.length) return null;
+  const box = el("div", "shot");
+  const img = document.createElement("img");
+  img.src = screenUrl;
+  img.alt = "Where Jarvis will act";
+  box.appendChild(img);
+  for (const [kind, [x, y]] of points) {
+    const marker = el("div", "marker " + kind);
+    marker.style.left = (100 * (x + 0.5) / size[0]) + "%";
+    marker.style.top = (100 * (y + 0.5) / size[1]) + "%";
+    box.appendChild(marker);
+  }
+  return box;
+}
+
+function renderApproval(pending) {
+  document.querySelectorAll(".approval").forEach((n) => n.remove());
+  const risky = pending.filter((p) => p.needs_approval);
+  if (!risky.length) return;
+  const card = el("div", "approval");
+  card.appendChild(el("h3", "", `Jarvis wants to run ${risky.length === 1 ? "this action" : risky.length + " actions"}`));
+  for (const call of risky) {
+    const block = el("div", "call");
+    block.appendChild(el("div", "call-title", `▸ ${escapeHtml(call.computer ? "screen · " + call.tool : call.tool)}`));
+    block.appendChild(el("pre", "out", escapeHtml(call.preview)));
+    if (call.computer) {
+      const shot = screenshotWithMarkers(call);
+      if (shot) block.appendChild(shot);
+    }
+    if (risky.length > 1) {
+      const label = el("label");
+      label.innerHTML = `<input type="checkbox" checked data-id="${escapeHtml(call.id)}"> approve this one`;
+      block.appendChild(label);
+    }
+    card.appendChild(block);
+  }
+  const actions = el("div", "actions");
+  const yes = el("button", "approve", risky.length > 1 ? "Approve selected" : "Approve");
+  const no = el("button", "deny", "Decline");
+  yes.onclick = () => {
+    const decisions = {};
+    for (const call of risky) {
+      const box = card.querySelector(`input[data-id="${CSS.escape(call.id)}"]`);
+      decisions[call.id] = box ? box.checked : true;
+    }
+    decide(decisions);
+  };
+  no.onclick = () => decide(Object.fromEntries(risky.map((c) => [c.id, false])));
+  actions.append(yes, no);
+  card.appendChild(actions);
+  add(card);
+}
+
+async function refreshScreen(seq) {
+  if (seq <= screenSeq) return;
+  screenSeq = seq;
+  try {
+    const response = await fetch("/api/screen/latest", { headers: { "X-Jarvis-Client": "1" } });
+    if (!response.ok) return;
+    const url = URL.createObjectURL(await response.blob());
+    if (screenUrl) URL.revokeObjectURL(screenUrl);
+    screenUrl = url;
+    const view = $("screen-view");
+    view.innerHTML = "";
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = "Latest screenshot Jarvis took";
+    img.onclick = () => { $("lightbox").querySelector("img").src = url; $("lightbox").style.display = "flex"; };
+    view.appendChild(img);
+    document.querySelectorAll(".shot img").forEach((i) => (i.src = url));
+  } catch (_) { /* the next screenshot will retry */ }
+}
+$("lightbox").onclick = () => ($("lightbox").style.display = "none");
+
+function updateScreen(screen) {
+  screenInfo = screen;
+  document.body.classList.toggle("has-screen", !!screen.available);
+  document.querySelectorAll("[data-screen]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.screen === screen.mode);
+    b.disabled = b.dataset.screen !== "off" && !screen.available;
+  });
+  const note = $("screen-note");
+  if (!screen.available) {
+    setPill("pill-screen", "", "Screen control not available in this session");
+    return;
+  }
+  if (!screen.input) {
+    setPill("pill-screen", "warn", "Screenshots only: " + screen.input_reason);
+    note.className = "screen-note warn";
+    note.innerHTML = "Jarvis can see the screen but not use the mouse or keyboard yet. Run once:<br>" +
+      "<code>sudo bash jarvis/desktop/setup-uinput.sh</code><br>then restart Jarvis.";
+  } else if (screen.mode === "auto") {
+    setPill("pill-screen", "err", "Auto: actions run without asking");
+    note.className = "screen-note danger";
+    note.textContent = "Auto: Jarvis clicks and types without asking. Watch it work, and press Stop (or Esc here) to halt.";
+  } else {
+    setPill("pill-screen", screen.mode === "off" ? "" : "ok", "Screen control: " + screen.mode);
+    note.className = "screen-note";
+    note.textContent = screen.mode === "off"
+      ? "Off: Jarvis cannot see or use the screen."
+      : "Ask: Jarvis can take screenshots; each click or keystroke waits for your approval.";
+  }
+}
+
+function setBusy(value) {
+  busy = value;
+  document.body.classList.toggle("busy", value);
+  document.querySelectorAll(".approval button").forEach((b) => (b.disabled = value));
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function poll() {
+  const data = await api(`/api/events?since=${since}&epoch=${epoch}`);
+  if (data.epoch !== epoch) {
+    if (epoch !== 0) { log.innerHTML = ""; screenSeq = 0; }
+    epoch = data.epoch;
+  }
+  data.events.forEach(render);
+  since = data.next;
+  updateScreen(data.screen);
+  setBusy(data.busy);
+  if (!data.busy) renderApproval(data.pending || []);
+  return data.busy;
+}
+
+async function pollLoop() {
+  if (polling) return;
+  polling = true;
+  try {
+    while (await poll()) await sleep(400);
+  } catch (error) {
+    render({ kind: "error", text: "Lost contact with the Jarvis server: " + error.message });
+    setBusy(false);
+  } finally {
+    polling = false;
+    if (!busy) {
+      input.focus();
+      if (turnActive) {
+        turnActive = false;
+        if (lastReply && $("speak-replies").checked) speak(lastReply);
+      }
+    }
+  }
+}
+
+async function start(path, body) {
+  stopSpeaking();
+  lastReply = null;
+  turnActive = true;
+  document.querySelectorAll(".approval").forEach((n) => n.remove());
+  setBusy(true);
+  try {
+    await api(path, body);
+  } catch (error) {
+    render({ kind: "error", text: error.message });
+  }
+  pollLoop();
+}
+
+function send() {
+  const text = input.value.trim();
+  if (!text || busy) return;
+  input.value = "";
+  autosize();
+  start("/api/chat", { text, mode });
+}
+
+function decide(decisions) {
+  if (busy) return;
+  start("/api/decide", { decisions });
+}
+
+async function stop() {
+  try { await api("/api/stop", {}); } catch (_) {}
+}
+
+function autosize() {
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 220) + "px";
+}
+
+input.addEventListener("input", autosize);
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && busy) stop(); });
+sendBtn.onclick = send;
+$("stop").onclick = stop;
+
+document.querySelectorAll("[data-mode]").forEach((button) => {
+  button.onclick = () => {
+    mode = button.dataset.mode;
+    document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b === button));
+    document.body.classList.toggle("mode-qwen", mode === "qwen");
+    input.placeholder = mode === "qwen" ? "Message Qwen (no tools)…" : "Message Jarvis…";
+    input.focus();
+  };
+});
+
+document.querySelectorAll("[data-screen]").forEach((button) => {
+  button.onclick = async () => {
+    const wanted = button.dataset.screen;
+    if (wanted === "auto" && !confirm("Auto lets Jarvis click and type on your desktop without asking for each action. Turn it on?")) return;
+    try {
+      await api("/api/screen-mode", { mode: wanted });
+      updateScreen({ ...screenInfo, mode: wanted });
+    } catch (error) {
+      render({ kind: "error", text: error.message });
+    }
+  };
+});
+
+$("reset").onclick = async () => {
+  if (busy) return;
+  try {
+    await api("/api/reset", {});
+  } catch (error) {
+    render({ kind: "error", text: error.message });
+    return;
+  }
+  since = 0;
+  log.innerHTML = "";
+  log.appendChild(el("div", "empty", "<p><b>JARVIS</b></p><p>New conversation.</p>"));
+  pollLoop();
+};
+
+function setPill(id, state, title) {
+  const dot = $(id).querySelector(".dot");
+  dot.className = "dot " + state;
+  $(id).title = title;
+}
+
+// ---------------------------------------------------------------- voice
+let audioPlayer = null, recorder = null, recordChunks = [];
+
+function stopSpeaking() {
+  if (audioPlayer) { audioPlayer.pause(); audioPlayer = null; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+}
+
+function browserSpeak(text) {
+  if (!window.speechSynthesis) return;
+  const utterance = new SpeechSynthesisUtterance(text.replace(/```[\s\S]*?```/g, " ").slice(0, 700));
+  const voices = speechSynthesis.getVoices();
+  utterance.voice = voices.find((v) => v.lang === "en-GB") || voices.find((v) => v.lang.startsWith("en")) || null;
+  speechSynthesis.speak(utterance);
+}
+
+async function speak(text) {
+  stopSpeaking();
+  if (!voiceInfo || !voiceInfo.tts.ready) return browserSpeak(text);
+  try {
+    const response = await fetch("/api/voice/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Jarvis-Client": "1" },
+      body: JSON.stringify({ text }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const url = URL.createObjectURL(await response.blob());
+    audioPlayer = new Audio(url);
+    audioPlayer.onended = () => URL.revokeObjectURL(url);
+    await audioPlayer.play();
+  } catch (_) {
+    browserSpeak(text);
+  }
+}
+
+async function toggleRecording() {
+  const mic = $("mic");
+  if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+  if (busy || mic.classList.contains("working")) return;
+  if (!voiceInfo || !voiceInfo.stt.ready) {
+    render({ kind: "error", text: "Speech-to-text is not set up. Run: python -m jarvis setup-voice, then restart Jarvis." });
+    return;
+  }
+  stopSpeaking();
+  pauseWake(true);
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    render({ kind: "error", text: "Microphone not available: " + error.message });
+    pauseWake(false);
+    return;
+  }
+  recordChunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => { if (e.data.size) recordChunks.push(e.data); };
+  recorder.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    mic.classList.remove("recording");
+    mic.classList.add("working");
+    mic.textContent = "…";
+    try {
+      const blob = new Blob(recordChunks, { type: recorder.mimeType || "audio/webm" });
+      const response = await fetch("/api/voice/transcribe", {
+        method: "POST", headers: { "X-Jarvis-Client": "1", "Content-Type": blob.type }, body: blob,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+      if (data.text) {
+        input.value = data.text;
+        autosize();
+        send();
+      } else {
+        render({ kind: "notice", text: "I didn't catch anything. Try again." });
+      }
+    } catch (error) {
+      render({ kind: "error", text: "Could not transcribe: " + error.message });
+    } finally {
+      mic.classList.remove("working");
+      mic.textContent = "🎙";
+      pauseWake(false);
+    }
+  };
+  recorder.start();
+  mic.classList.add("recording");
+  mic.textContent = "■";
+}
+
+$("mic").onclick = toggleRecording;
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.code === "Space") { e.preventDefault(); toggleRecording(); }
+});
+$("speak-replies").checked = localStorage.getItem("jarvis-speak") === "1";
+$("speak-replies").onchange = (e) => {
+  localStorage.setItem("jarvis-speak", e.target.checked ? "1" : "0");
+  if (!e.target.checked) stopSpeaking();
+};
+
+// ------------------------------------------------------------ wake word
+// A voice-activity detector runs in the audio thread (an AudioWorklet), which
+// browsers keep running in background tabs. It cuts out each spoken phrase at
+// 16 kHz and hands it over; the server's Whisper checks it for "Hey Jarvis".
+const WAKE_WORKLET = `
+class JarvisVad extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.ratio = sampleRate / 16000;
+    this.size = 320;                 // 20 ms frames at 16 kHz
+    this.frame = []; this.acc = 0; this.count = 0; this.pos = 0;
+    this.noise = 0.004; this.paused = false;
+    this.reset();
+    this.port.onmessage = (e) => { this.paused = !!e.data.paused; this.reset(); };
+  }
+  reset() { this.speaking = false; this.loud = 0; this.quiet = 0; this.pre = []; this.utter = []; }
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (!channel || this.paused) return true;
+    for (let i = 0; i < channel.length; i++) {
+      this.acc += channel[i]; this.count++; this.pos++;
+      if (this.pos >= this.ratio) {
+        this.pos -= this.ratio;
+        this.frame.push(this.acc / this.count); this.acc = 0; this.count = 0;
+        if (this.frame.length === this.size) { this.onFrame(Float32Array.from(this.frame)); this.frame = []; }
+      }
+    }
+    return true;
+  }
+  onFrame(f) {
+    let sum = 0;
+    for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
+    const rms = Math.sqrt(sum / f.length);
+    const threshold = Math.max(this.noise * 3.5, 0.012);
+    if (!this.speaking) {
+      this.pre.push(f); if (this.pre.length > 15) this.pre.shift();     // 300 ms before speech
+      if (rms > threshold) {
+        if (++this.loud >= 3) { this.speaking = true; this.utter = this.pre.slice(); this.quiet = 0; }
+      } else {
+        this.loud = 0; this.noise = this.noise * 0.98 + rms * 0.02;     // follow the room's noise
+      }
+      return;
+    }
+    this.utter.push(f);
+    this.quiet = rms > threshold * 0.7 ? 0 : this.quiet + 1;
+    if (this.quiet >= 40 || this.utter.length >= 750) {                 // 0.8 s pause, or 15 s
+      if (this.utter.length - this.quiet >= 20) {                       // at least 0.4 s of speech
+        const out = new Float32Array(this.utter.length * this.size);
+        this.utter.forEach((u, i) => out.set(u, i * this.size));
+        this.port.postMessage(out, [out.buffer]);
+      }
+      this.reset();
+    }
+  }
+}
+registerProcessor("jarvis-vad", JarvisVad);
+`;
+
+const wake = { ctx: null, stream: null, node: null, inFlight: false, followUntil: 0, followTimer: null };
+const STOP_WORDS = /^(stop|cancel|abort|halt|never ?mind|that's enough)\b/i;
+
+function wakeStatus(text, kind) {
+  $("wake-status").textContent = text;
+  $("wake-status").className = kind || "";
+}
+
+function pauseWake(paused) {
+  if (wake.node) wake.node.port.postMessage({ paused });
+}
+
+function chime(up = true) {
+  if (!wake.ctx) return;
+  const t = wake.ctx.currentTime, osc = wake.ctx.createOscillator(), gain = wake.ctx.createGain();
+  osc.frequency.setValueAtTime(up ? 660 : 880, t);
+  osc.frequency.linearRampToValueAtTime(up ? 990 : 550, t + 0.12);
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(0.15, t + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+  osc.connect(gain).connect(wake.ctx.destination);
+  osc.start(t); osc.stop(t + 0.26);
+}
+
+function encodeWav(samples, rate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2), view = new DataView(buffer);
+  const text = (offset, s) => [...s].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE");
+  text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 32767, true);
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function idleWakeStatus() {
+  if (wake.node) wakeStatus("👂 Listening for “Hey Jarvis”…", "listening");
+}
+
+function endFollowUp() {
+  wake.followUntil = 0;
+  clearTimeout(wake.followTimer);
+  document.body.classList.remove("awake");
+  idleWakeStatus();
+}
+
+function voiceCommand(command) {
+  endFollowUp();
+  if (busy) {
+    if (STOP_WORDS.test(command)) { stop(); wakeStatus("Stopping…", "awake"); }
+    else wakeStatus("Busy with a task. Say “Hey Jarvis, stop” to stop it.", "listening");
+    return;
+  }
+  input.value = command;
+  autosize();
+  send();
+}
+
+async function onPhrase(samples) {
+  if (wake.inFlight || (recorder && recorder.state === "recording")) return;
+  const following = Date.now() < wake.followUntil;
+  wake.inFlight = true;
+  try {
+    const response = await fetch(following ? "/api/voice/transcribe" : "/api/voice/wake", {
+      method: "POST", headers: { "X-Jarvis-Client": "1", "Content-Type": "audio/wav" }, body: encodeWav(samples, 16000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+    if (following) {
+      if (data.text) { chime(false); voiceCommand(data.text); }
+      return;
+    }
+    if (!data.wake) return;
+    stopSpeaking();
+    chime(true);
+    if (data.command) {
+      voiceCommand(data.command);
+    } else {
+      // "Hey Jarvis" on its own: the next phrase within 8 s is the command.
+      wake.followUntil = Date.now() + 8000;
+      document.body.classList.add("awake");
+      wakeStatus("Yes? I'm listening…", "awake");
+      clearTimeout(wake.followTimer);
+      wake.followTimer = setTimeout(endFollowUp, 8000);
+    }
+  } catch (error) {
+    wakeStatus("Wake word error: " + error.message, "error");
+  } finally {
+    wake.inFlight = false;
+  }
+}
+
+async function startWake() {
+  if (wake.node) return true;
+  if (!voiceInfo || !voiceInfo.stt.ready) {
+    wakeStatus("“Hey Jarvis” needs speech-to-text: run python -m jarvis setup-voice, then restart Jarvis.", "error");
+    return false;
+  }
+  try {
+    wake.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    wake.ctx = new AudioContext();
+    const url = URL.createObjectURL(new Blob([WAKE_WORKLET], { type: "application/javascript" }));
+    await wake.ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    wake.node = new AudioWorkletNode(wake.ctx, "jarvis-vad", { numberOfOutputs: 0 });
+    wake.node.port.onmessage = (e) => onPhrase(e.data);
+    wake.ctx.createMediaStreamSource(wake.stream).connect(wake.node);
+    if (wake.ctx.state === "suspended") {
+      wakeStatus("Click anywhere on this page to start listening for “Hey Jarvis”.", "listening");
+      document.addEventListener("click", () => wake.ctx.resume().then(idleWakeStatus), { once: true });
+    } else {
+      idleWakeStatus();
+    }
+    return true;
+  } catch (error) {
+    stopWake();
+    wakeStatus("Cannot listen: " + error.message, "error");
+    return false;
+  }
+}
+
+function stopWake() {
+  if (wake.stream) wake.stream.getTracks().forEach((t) => t.stop());
+  if (wake.ctx) wake.ctx.close();
+  wake.ctx = wake.stream = wake.node = null;
+  endFollowUp();
+  wakeStatus("");
+}
+
+$("wake-toggle").onchange = async (e) => {
+  localStorage.setItem("jarvis-wake", e.target.checked ? "1" : "0");
+  if (e.target.checked) { if (!(await startWake())) e.target.checked = false; }
+  else stopWake();
+};
+
+// ---------------------------------------------------------------- memory
+async function openMemory() {
+  $("memory-panel").classList.add("open");
+  const list = $("memory-list");
+  list.innerHTML = "";
+  try {
+    const data = await api("/api/memory");
+    if (!data.enabled) {
+      $("memory-sub").textContent = "Memory is turned off (JARVIS_MEMORY=0).";
+      return;
+    }
+    $("memory-sub").textContent = data.files.length
+      ? "Notes Jarvis keeps between conversations. Delete anything that is wrong or that you don't want kept."
+      : "Nothing saved yet. Tell Jarvis about yourself or your projects and ask it to remember.";
+    for (const file of data.files) {
+      const box = el("div", "memory-file");
+      const head = el("header", "", escapeHtml(file.path));
+      const del = el("button", "deny", "Delete");
+      del.onclick = async () => {
+        if (!confirm(`Delete ${file.path}?`)) return;
+        try { await api("/api/memory/delete", { path: file.path }); openMemory(); }
+        catch (error) { alert(error.message); }
+      };
+      head.appendChild(del);
+      box.appendChild(head);
+      box.appendChild(el("pre", "", escapeHtml(file.content)));
+      list.appendChild(box);
+    }
+  } catch (error) {
+    $("memory-sub").textContent = "Could not load memory: " + error.message;
+  }
+}
+$("memory-open").onclick = openMemory;
+$("memory-close").onclick = () => $("memory-panel").classList.remove("open");
+$("memory-panel").onclick = (e) => { if (e.target.id === "memory-panel") $("memory-panel").classList.remove("open"); };
+
+async function init() {
+  try {
+    const status = await api("/api/status");
+    $("pill-ws").textContent = status.workspace.split("/").slice(-2).join("/");
+    $("pill-ws").title = status.workspace;
+    setPill("pill-claude", status.claude.credentials ? "ok" : "err",
+      status.claude.credentials ? `${status.claude.model} · effort ${status.claude.effort}` : "ANTHROPIC_API_KEY is not set");
+    if (!status.qwen.configured) {
+      setPill("pill-qwen", "", "Not configured: set QWEN_BASE_URL");
+    } else {
+      setPill("pill-qwen", "warn", "Checking " + status.qwen.base_url);
+      api("/api/qwen/health").then((h) =>
+        setPill("pill-qwen", h.ok ? "ok" : "err", h.ok ? `${h.base_url} · ${h.models.join(", ")}` : h.error));
+    }
+    if (status.screen.screenshots) refreshScreen(status.screen.screenshots);
+    voiceInfo = await api("/api/voice/status");
+    $("mic").title = voiceInfo.stt.ready
+      ? `Talk to Jarvis (Ctrl+Space) · Whisper ${voiceInfo.stt.model}`
+      : "Speech-to-text not set up: python -m jarvis setup-voice";
+    if (!voiceInfo.stt.ready) $("mic").style.opacity = ".5";
+    if (localStorage.getItem("jarvis-wake") === "1") {
+      $("wake-toggle").checked = await startWake();
+    }
+    await pollLoop();
+  } catch (error) {
+    render({ kind: "error", text: "Cannot reach the Jarvis server: " + error.message });
+  }
+}
+init();
+</script>
+</body>
+</html>
