@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jarvis</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
   :root {
     --bg: #070b10;
@@ -166,11 +167,28 @@
   body.awake .core { box-shadow: 0 0 26px var(--ok), inset 0 0 14px var(--ok); border-color: var(--ok); }
   .memory-step { font: 13px var(--mono); color: #9fd8a8; padding: 2px 10px; }
   .memory-step.error { color: var(--err); }
-  #memory-panel {
+  #memory-panel, #settings-panel {
     position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 8;
     align-items: flex-start; justify-content: center; padding: 6vh 16px;
   }
-  #memory-panel.open { display: flex; }
+  #memory-panel.open, #settings-panel.open { display: flex; }
+  .settings-section { border-top: 1px solid var(--line); padding: 14px 0 6px; }
+  .settings-section h3 { margin: 0 0 10px; font: 600 12px/1.4 var(--mono); letter-spacing: .15em; color: var(--accent); }
+  .field { display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; align-items: center; margin-bottom: 10px; }
+  .field label { font-size: 13px; color: var(--muted); }
+  .field input, .field select {
+    font: 13px var(--mono); color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; outline: none; width: 100%;
+  }
+  .field input:focus, .field select:focus { border-color: var(--accent); }
+  .field .note { grid-column: 2; font-size: 12px; color: var(--muted); }
+  .field .note.warn { color: var(--warn); }
+  .field .note button { padding: 2px 8px; font-size: 12px; margin-left: 6px; }
+  #autostart-sub { font-size: 13px; color: var(--muted); margin: 6px 0 4px 26px; }
+  .settings-actions { display: flex; align-items: center; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+  #settings-msg { font-size: 13px; color: var(--muted); }
+  #settings-msg.ok { color: var(--ok); } #settings-msg.error { color: var(--err); }
+  #pill-claude { cursor: pointer; }
   .memory-box {
     width: min(760px, 100%); max-height: 86vh; overflow-y: auto; background: var(--panel);
     border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px;
@@ -195,6 +213,7 @@
     <span class="pill" id="pill-qwen"><span class="dot"></span>Qwen</span>
     <span class="pill" id="pill-screen"><span class="dot"></span>Screen</span>
     <span class="pill" id="pill-ws" title="Workspace">…</span>
+    <button id="settings-open" title="API keys, Qwen server, start at login">Settings</button>
     <button id="memory-open" title="What Jarvis remembers between conversations">Memory</button>
     <button id="reset" title="Clear the conversation">New chat</button>
   </div>
@@ -256,6 +275,28 @@
     </div>
     <div class="sub" id="memory-sub">Notes Jarvis keeps between conversations.</div>
     <div id="memory-list"></div>
+  </div>
+</div>
+
+<div id="settings-panel" role="dialog" aria-label="Jarvis settings">
+  <div class="memory-box">
+    <div style="display:flex;align-items:center;gap:10px">
+      <h2>SETTINGS</h2>
+      <button id="settings-close" style="margin-left:auto">Close</button>
+    </div>
+    <div class="sub">Saved on this laptop and used every time Jarvis starts.</div>
+    <div class="settings-section">
+      <h3>START WITH MY LAPTOP</h3>
+      <label class="toggle"><input type="checkbox" id="autostart-toggle"> Start Jarvis when I log in</label>
+      <div id="autostart-sub"></div>
+    </div>
+    <div id="settings-fields"></div>
+    <div class="settings-actions">
+      <button class="send" id="settings-save" style="height:auto;padding:8px 18px">Save</button>
+      <button id="settings-restart" title="Restart the server so new settings take effect">Restart Jarvis</button>
+      <span id="settings-msg"></span>
+    </div>
+    <div class="sub" style="margin-top:10px">File: <code id="settings-path"></code> (readable only by you).</div>
   </div>
 </div>
 
@@ -957,13 +998,186 @@ $("memory-open").onclick = openMemory;
 $("memory-close").onclick = () => $("memory-panel").classList.remove("open");
 $("memory-panel").onclick = (e) => { if (e.target.id === "memory-panel") $("memory-panel").classList.remove("open"); };
 
+// ---------------------------------------------------------------- settings
+const SETTINGS_GROUPS = [
+  ["CLAUDE", ["ANTHROPIC_API_KEY", "JARVIS_CLAUDE_MODEL", "JARVIS_CLAUDE_EFFORT"]],
+  ["QWEN · WORK SERVER", ["QWEN_BASE_URL", "QWEN_MODEL", "QWEN_API_KEY"]],
+  ["WORKSPACE", ["JARVIS_WORKSPACE"]],
+];
+const PLACEHOLDERS = {
+  ANTHROPIC_API_KEY: "sk-ant-…",
+  JARVIS_CLAUDE_MODEL: "claude-opus-5-5 (default)",
+  QWEN_BASE_URL: "http://work-server:8000/v1",
+  QWEN_MODEL: "first model the server lists",
+  QWEN_API_KEY: "only if the server needs one",
+  JARVIS_WORKSPACE: "folder Jarvis works in, e.g. /home/you/repos/project",
+};
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+let settingsFields = {}, removeSecret = new Set(), canRestart = false;
+
+function settingsMessage(text, cls = "") {
+  $("settings-msg").textContent = text;
+  $("settings-msg").className = cls;
+}
+
+function fieldRow(field) {
+  const row = el("div", "field");
+  const id = "set-" + field.key;
+  row.appendChild(el("label", "", escapeHtml(field.label))).htmlFor = id;
+  let control;
+  if (field.key === "JARVIS_CLAUDE_EFFORT") {
+    control = el("select");
+    control.appendChild(new Option("high (default)", ""));
+    EFFORTS.forEach((level) => control.appendChild(new Option(level, level)));
+    control.value = field.value || "";
+  } else {
+    control = el("input");
+    control.type = field.secret ? "password" : "text";
+    control.autocomplete = "off";
+    control.spellcheck = false;
+    control.placeholder = field.secret && field.set ? "Saved · type a new one to replace it" : (PLACEHOLDERS[field.key] || "");
+    if (!field.secret) control.value = field.value || "";
+  }
+  control.id = id;
+  row.appendChild(control);
+  const notes = [];
+  if (field.overridden) notes.push(["warn", `Set in the environment that started Jarvis, which wins over this file.`]);
+  if (field.secret && field.set) notes.push(["", "A key is saved."]);
+  for (const [cls, text] of notes) {
+    const note = el("div", "note " + cls, escapeHtml(text));
+    if (field.secret && field.set && !cls) {
+      const remove = el("button", "deny", "Remove");
+      remove.onclick = () => {
+        removeSecret.add(field.key);
+        note.textContent = "Will be removed when you save.";
+      };
+      note.appendChild(remove);
+    }
+    row.appendChild(note);
+  }
+  return row;
+}
+
+function describeAutostart(state) {
+  const toggle = $("autostart-toggle");
+  toggle.disabled = !state.supported;
+  toggle.checked = !!state.enabled;
+  if (!state.supported) return state.reason || "Not available.";
+  const where = state.browser
+    ? (state.app_window ? `opens in its own ${state.browser} app window` : `opens in ${state.browser}`)
+    : "starts (no browser found to open the window)";
+  if (state.enabled) {
+    return `On. At login the server starts in the background and Jarvis ${where}, listening for “Hey Jarvis” if you turned that on. ` +
+      (state.this_is_service ? "" : "Takes effect from your next login. ") +
+      "Logs: journalctl --user -u jarvis";
+  }
+  return "Off. Start Jarvis yourself with ./run-jarvis.sh" + (state.menu ? " or the Jarvis entry in the app menu." : ".");
+}
+
+async function openSettings() {
+  $("settings-panel").classList.add("open");
+  settingsMessage("");
+  removeSecret = new Set();
+  const box = $("settings-fields");
+  box.innerHTML = "";
+  try {
+    const [data, auto] = await Promise.all([api("/api/settings"), api("/api/autostart")]);
+    canRestart = data.can_restart;
+    $("settings-restart").disabled = !canRestart;
+    $("settings-path").textContent = data.path;
+    settingsFields = Object.fromEntries(data.fields.map((f) => [f.key, f]));
+    for (const [title, keys] of SETTINGS_GROUPS) {
+      const section = el("div", "settings-section");
+      section.appendChild(el("h3", "", title));
+      keys.filter((k) => settingsFields[k]).forEach((k) => section.appendChild(fieldRow(settingsFields[k])));
+      box.appendChild(section);
+    }
+    $("autostart-sub").textContent = describeAutostart(auto);
+  } catch (error) {
+    settingsMessage("Could not load settings: " + error.message, "error");
+  }
+}
+
+async function saveSettings() {
+  const values = {};
+  for (const [key, field] of Object.entries(settingsFields)) {
+    const value = $("set-" + key).value.trim();
+    if (field.secret) values[key] = value ? value : removeSecret.has(key) ? "" : null;
+    else values[key] = value;
+  }
+  $("settings-save").disabled = true;
+  try {
+    await api("/api/settings", { values });
+    await openSettings();
+    settingsMessage(canRestart ? "Saved. Restart Jarvis to use the new settings." : "Saved. Restart Jarvis to use them.", "ok");
+  } catch (error) {
+    settingsMessage(error.message, "error");
+  } finally {
+    $("settings-save").disabled = false;
+  }
+}
+
+async function restartJarvis() {
+  if (!confirm("Restart Jarvis? The current conversation is cleared; memory notes stay.")) return;
+  try {
+    await api("/api/restart", {});
+    settingsMessage("Restarting…", "ok");
+    stopWake();
+    await sleep(1500);
+    location.reload();
+  } catch (error) {
+    settingsMessage(error.message, "error");
+  }
+}
+
+$("autostart-toggle").onchange = async (e) => {
+  const wanted = e.target.checked;
+  e.target.disabled = true;
+  try {
+    const state = await api("/api/autostart", { enabled: wanted });
+    $("autostart-sub").textContent = describeAutostart(state);
+    if (wanted && !state.enabled) settingsMessage("Could not turn on start at login.", "error");
+  } catch (error) {
+    e.target.checked = !wanted;
+    e.target.disabled = false;
+    settingsMessage(error.message, "error");
+  }
+};
+$("settings-open").onclick = openSettings;
+$("pill-claude").onclick = openSettings;
+$("settings-save").onclick = saveSettings;
+$("settings-restart").onclick = restartJarvis;
+$("settings-close").onclick = () => $("settings-panel").classList.remove("open");
+$("settings-panel").onclick = (e) => { if (e.target.id === "settings-panel") $("settings-panel").classList.remove("open"); };
+
+// The server may still be starting (login, restart): keep trying for a while.
+async function waitForServer() {
+  let waiting = null;
+  try {
+    for (let attempt = 0; attempt < 90; attempt++) {
+      try { return await api("/api/status"); }
+      catch (error) {
+        if (!waiting) waiting = log.appendChild(el("div", "notice", "Waiting for the Jarvis server to start…"));
+        await sleep(2000);
+      }
+    }
+    return await api("/api/status");
+  } finally {
+    waiting?.remove();
+  }
+}
+
 async function init() {
   try {
-    const status = await api("/api/status");
+    const status = await waitForServer();
     $("pill-ws").textContent = status.workspace.split("/").slice(-2).join("/");
     $("pill-ws").title = status.workspace;
     setPill("pill-claude", status.claude.credentials ? "ok" : "err",
-      status.claude.credentials ? `${status.claude.model} · effort ${status.claude.effort}` : "ANTHROPIC_API_KEY is not set");
+      status.claude.credentials ? `${status.claude.model} · effort ${status.claude.effort}` : "No Claude API key: click to open Settings");
+    if (!status.claude.credentials) {
+      render({ kind: "notice", text: "No Claude API key yet. Add it in Settings, then restart Jarvis." });
+      openSettings();
+    }
     if (!status.qwen.configured) {
       setPill("pill-qwen", "", "Not configured: set QWEN_BASE_URL");
     } else {

@@ -16,16 +16,58 @@ browser mic/speaker ◄──► Whisper (speech-to-text) / Piper (voice), on th
 ## Setup
 
 The quickest way: `run-jarvis.sh` creates `.venv` if needed, installs the
-dependencies the first time, and starts Jarvis from any folder (the folder you
-run it from becomes the workspace):
+dependencies the first time, and starts Jarvis from any folder:
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-cd ~/repos/flybrain && ./run-jarvis.sh        # open http://127.0.0.1:8765
-./run-jarvis.sh setup-voice                   # once, for voice
+cd ~/repos/flybrain
+./run-jarvis.sh setup-voice      # once, for voice
+./run-jarvis.sh window           # starts the server and opens the Jarvis window
 ```
 
-By hand, inside the repository with the virtual environment active
+Then open **Settings** in the window, paste your Claude API key (and your Qwen
+server, if you use it), **Save** and **Restart Jarvis**. Settings are kept in
+`~/.config/jarvis/env` (mode 0600, readable only by you), so you enter them
+once. Environment variables still work and win over the file.
+
+The workspace is `--workspace` if you pass it, otherwise the folder in
+Settings, otherwise the folder you started Jarvis from.
+
+### Start with the laptop
+
+Tick **Start Jarvis when I log in** in Settings (or run
+`./run-jarvis.sh autostart on`). From then on, logging in:
+
+1. starts the server as a systemd user service (`jarvis.service`), which
+   restarts it if it crashes, and
+2. opens Jarvis in its own app window.
+
+The window is a Brave/Chromium/Chrome app window with its own profile in
+`~/.local/share/jarvis/browser`. Allow the microphone the first time and tick
+**“Hey Jarvis”** once in that window; both are remembered. The window can sit
+in the background and keeps listening, but closing it stops the wake word.
+Reopen it from **Jarvis** in the application menu or with
+`./run-jarvis.sh window`.
+
+Nothing needs sudo; the files are in your home folder:
+`~/.config/systemd/user/jarvis.service`, `~/.config/autostart/jarvis.desktop`
+and `~/.local/share/applications/jarvis.desktop`.
+
+```bash
+systemctl --user status jarvis         # is it running?
+journalctl --user -u jarvis -f         # its output
+systemctl --user restart jarvis        # restart (Settings › Restart Jarvis does the same)
+./run-jarvis.sh autostart off          # stop starting at login
+./run-jarvis.sh uninstall              # remove the service, login entry and menu entry
+```
+
+While the service runs, `./run-jarvis.sh` in a terminal says Jarvis is already
+running instead of starting a second copy. To use another port, run
+`./run-jarvis.sh autostart on --port 8800`; the service and the window both
+use that port.
+
+### By hand
+
+Inside the repository with the virtual environment active
 (`source .venv/bin/activate`; if `which python` does not print a path inside
 `.venv`, the venv was moved: recreate it with `python3 -m venv --clear .venv`):
 
@@ -191,7 +233,8 @@ memory and end when the server stops.
 
 ## Not yet
 
-Saving whole conversations across restarts, and a wake word that keeps working
-with the browser closed. The
+Saving whole conversations across restarts (restarting Jarvis, including from
+Settings, starts a new conversation), and a wake word that keeps working with
+the Jarvis window closed. The
 cursor position cannot be read on Wayland, so that toolset member is disabled.
 FlyBrain does not drive Jarvis's decisions.
